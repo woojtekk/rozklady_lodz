@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 from typing import Any
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 
@@ -76,11 +75,13 @@ class DepartureSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
             return None
         for item in departures["items"]:
             minutes = item.get("minutes")
-            if minutes is not None:
-                remaining = int(minutes) - elapsed_minutes
-                if remaining < 0:
-                    return None
-                return max(0, remaining)
+            if minutes is None:
+                continue
+            remaining = int(minutes) - elapsed_minutes
+            if remaining < 0:
+                # Already departed (stale data) — look at the next one.
+                continue
+            return remaining
         return None
 
     @property
@@ -116,20 +117,25 @@ class DepartureSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
         }
 
 
-class LastUpdateSensor(SensorEntity):
+class LastUpdateSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
+    """Time of the last successful fetch.
+
+    Exposed as a timestamp (the frontend renders it as "x seconds ago"), so the
+    state only changes when new data arrives instead of every second.
+    """
+
     _attr_icon = "mdi:clock-outline"
-    _attr_native_unit_of_measurement = "s"
-    _attr_device_class = SensorDeviceClass.DURATION
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
 
     def __init__(
         self, coordinator: RozkladyCoordinator, entry: ConfigEntry, name_prefix: str
     ) -> None:
-        self._coordinator = coordinator
+        super().__init__(coordinator)
         self._entry = entry
+        # unique_id kept from the previous "age in seconds" version so the
+        # entity_id used in dashboards does not change.
         self._attr_unique_id = f"{entry.entry_id}_last_update_age"
         self._attr_name = f"{name_prefix} ostatnia aktualizacja"
-        self._unsub = None
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -142,24 +148,8 @@ class LastUpdateSensor(SensorEntity):
         )
 
     @property
-    def native_value(self) -> int | None:
-        if self._coordinator.last_success_utc is None:
-            return None
-        elapsed = (datetime.now(timezone.utc) - self._coordinator.last_success_utc).total_seconds()
-        return int(elapsed)
-
-    async def async_added_to_hass(self) -> None:
-        self._unsub = async_track_time_interval(
-            self.hass, self._tick, timedelta(seconds=1)
-        )
-
-    async def async_will_remove_from_hass(self) -> None:
-        if self._unsub:
-            self._unsub()
-            self._unsub = None
-
-    def _tick(self, _now: datetime) -> None:
-        self.async_write_ha_state()
+    def native_value(self) -> datetime | None:
+        return self.coordinator.last_success_utc
 
 
 STATUS_REFRESHING = "w trakcie odświeżania"

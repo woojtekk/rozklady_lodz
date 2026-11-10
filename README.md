@@ -9,7 +9,7 @@ Custom Home Assistant integration that exposes realtime departure data from [roz
 - Localised strings in English and Polish
 
 ## Requirements
-- Home Assistant 2024.1.0 or newer (matches `manifest.json`)
+- Home Assistant 2025.8.0 or newer (matches `manifest.json`)
 - Internet access from Home Assistant to `rozklady.lodz.pl`
 
 ## Installation
@@ -30,7 +30,7 @@ Custom Home Assistant integration that exposes realtime departure data from [roz
 3. After setup you can open the integration options to:
    - Update the set of tracked line numbers.
    - Change the refresh interval (30–600 seconds).
-   - Toggle the *Trams only* filter (defaults to enabled).
+   - Toggle the *Trams only* filter (disabled by default).
 
 Sensors expose extra attributes such as the pretty timetable entries, stop name, direction, and the raw list of minutes for quick templating.
 

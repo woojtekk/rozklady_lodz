@@ -36,15 +36,18 @@ class RozkladyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def last_success_utc(self) -> datetime | None:
         return self._last_success_utc
 
-    async def async_refresh(self) -> None:
+    async def _async_update_data(self) -> dict[str, Any]:
+        # Runs for both scheduled and manual refreshes. The "refreshing" flag is
+        # cleared before returning, so the listener update that the base class
+        # sends right after this method already carries the final status.
         self.refreshing = True
         self.async_update_listeners()
         try:
-            await super().async_refresh()
+            return await self._fetch()
         finally:
             self.refreshing = False
 
-    async def _async_update_data(self) -> dict[str, Any]:
+    async def _fetch(self) -> dict[str, Any]:
         try:
             xml = await self._api.fetch_xml(self._stop)
             data = self._api.parse(xml, only_trams=self._only_trams)

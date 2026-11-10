@@ -118,13 +118,15 @@ class RozkladyAPI:
                     }
                 )
 
-            items.sort(key=lambda item: (item["minutes"] is None, item["minutes"] or 10**9))
+            entry = result["departures"].setdefault(line, {"dir": "", "dirs": [], "items": []})
+            entry["items"].extend(items)
+            if direction and direction not in entry["dirs"]:
+                entry["dirs"].append(direction)
 
-            if line not in result["departures"]:
-                result["departures"][line] = {"dir": direction, "items": items}
-            else:
-                result["departures"][line]["items"].extend(items)
-                if not result["departures"][line]["dir"] and direction:
-                    result["departures"][line]["dir"] = direction
+        # Sort after merging: the same line can appear in several <R> elements
+        # (e.g. both directions), so per-route sorting is not enough.
+        for entry in result["departures"].values():
+            entry["items"].sort(key=lambda item: (item["minutes"] is None, item["minutes"] or 0))
+            entry["dir"] = " / ".join(entry["dirs"])
 
         return result
