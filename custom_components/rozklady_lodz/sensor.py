@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 
 from .const import (
@@ -17,6 +18,7 @@ from .const import (
     CONF_STOP_NUMBER,
     DEFAULT_NAME,
     DOMAIN,
+    TIMETABLE_SIZE,
 )
 from .coordinator import RozkladyCoordinator
 
@@ -62,14 +64,21 @@ class DepartureSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
             model="Realtime departures",
         )
 
+    def _elapsed_minutes(self) -> int:
+        """Full minutes since the data was fetched.
+
+        Stays 0 during normal polling; it matters when the data is old because
+        fetching fails or automatic refreshing is switched off.
+        """
+        last = self.coordinator.last_success_utc
+        if last is None:
+            return 0
+        return max(0, int((datetime.now(timezone.utc) - last).total_seconds() // 60))
+
     @property
     def native_value(self) -> int | None:
         data = self.coordinator.data or {}
-        is_stale = bool(data.get("stale"))
-        elapsed_minutes = 0
-        if is_stale and self.coordinator.last_success_utc is not None:
-            elapsed_s = (datetime.now(timezone.utc) - self.coordinator.last_success_utc).total_seconds()
-            elapsed_minutes = int(elapsed_s // 60)
+        elapsed_minutes = self._elapsed_minutes()
         departures = (data.get("departures") or {}).get(self._line)
         if not departures:
             return None
@@ -88,14 +97,14 @@ class DepartureSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         data = self.coordinator.data or {}
         is_stale = bool(data.get("stale"))
-        elapsed_minutes = 0
-        if is_stale and self.coordinator.last_success_utc is not None:
-            elapsed_s = (datetime.now(timezone.utc) - self.coordinator.last_success_utc).total_seconds()
-            elapsed_minutes = int(elapsed_s // 60)
+        elapsed_minutes = self._elapsed_minutes()
         departures = (data.get("departures") or {}).get(self._line) or {}
 
         items = departures.get("items") or []
+        fetched = self.coordinator.last_success_utc
         minutes_list: list[int] = []
+        # Upcoming departures as clock time + minutes left, for timetable cards.
+        timetable: list[dict[str, Any]] = []
         for item in items:
             minutes = item.get("minutes")
             if minutes is None:
@@ -104,16 +113,24 @@ class DepartureSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
             if remaining < 0:
                 continue
             minutes_list.append(max(0, remaining))
+            if fetched is not None and len(timetable) < TIMETABLE_SIZE:
+                seconds = item.get("seconds")
+                if seconds is None:
+                    seconds = int(minutes) * 60
+                when = dt_util.as_local(fetched + timedelta(seconds=seconds))
+                timetable.append({"time": when.strftime("%H:%M"), "minutes": remaining})
         pretty_list = [item["pretty"] for item in items]
 
         return {
             "stop_name": data.get("stop_name"),
             "direction": departures.get("dir"),
             "minutes_list": minutes_list,
+            "timetable": timetable,
             "pretty_list": pretty_list,
             "line": self._line,
             "stale": is_stale,
             "stale_age_s": data.get("stale_age_s"),
+            "auto_refresh": self.coordinator.auto_refresh,
         }
 
 
@@ -155,12 +172,13 @@ class LastUpdateSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
 STATUS_REFRESHING = "w trakcie odświeżania"
 STATUS_CURRENT = "aktualny"
 STATUS_STALE = "przedawniony"
+STATUS_PAUSED = "wstrzymany"
 
 
 class StatusSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
     _attr_icon = "mdi:database-sync-outline"
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [STATUS_REFRESHING, STATUS_CURRENT, STATUS_STALE]
+    _attr_options = [STATUS_REFRESHING, STATUS_CURRENT, STATUS_STALE, STATUS_PAUSED]
 
     def __init__(
         self, coordinator: RozkladyCoordinator, entry: ConfigEntry, name_prefix: str
@@ -186,4 +204,6 @@ class StatusSensor(CoordinatorEntity[RozkladyCoordinator], SensorEntity):
             return STATUS_REFRESHING
         if (self.coordinator.data or {}).get("stale"):
             return STATUS_STALE
+        if not self.coordinator.auto_refresh:
+            return STATUS_PAUSED
         return STATUS_CURRENT

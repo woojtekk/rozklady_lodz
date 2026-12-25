@@ -6,6 +6,8 @@ Custom Home Assistant integration that exposes realtime departure data from [roz
 - Config flow with validation against the live API
 - Separate sensors per line with minute estimates, pretty-formatted schedules, direction reminders, and stop metadata
 - Options flow for refresh interval, tracked lines, and tram-only filtering
+- One switch *Automatyczne odświeżanie* and one button *Odśwież wszystkie* for all stops
+- `timetable` attribute (clock time + minutes left) for building a departure board on a dashboard
 - Localised strings in English and Polish
 
 ## Requirements
@@ -31,6 +33,14 @@ Custom Home Assistant integration that exposes realtime departure data from [roz
    - Update the set of tracked line numbers.
    - Change the refresh interval (30–600 seconds).
    - Toggle the *Trams only* filter (disabled by default).
+
+A separate device **Rozklady Lodz** holds the controls shared by all stops:
+- switch **Automatyczne odświeżanie** (on by default, remembered across restarts). While it is off, the integration sends no requests: the sensors keep counting down from the last fetched data and the status sensors show `wstrzymany`. Turning it back on fetches immediately.
+- button **Odśwież wszystkie**, which fetches all stops once, also while automatic refreshing is off.
+
+Each stop keeps its own **Odśwież** button. Both buttons can be pressed from automations (`button.press`) to refresh on demand.
+
+Every line sensor has a `timetable` attribute: up to 10 upcoming departures as `{"time": "13:37", "minutes": 12}`, ready for a Markdown card.
 
 Sensors expose extra attributes such as the pretty timetable entries, stop name, direction, and the raw list of minutes for quick templating.
 

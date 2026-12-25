@@ -7,6 +7,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .const import API_URL, DEFAULT_SCAN_INTERVAL
 from .api import RozkladyAPI
+from .hub import RozkladyHub
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -15,6 +16,7 @@ class RozkladyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(
         self,
         hass: HomeAssistant,
+        hub: RozkladyHub,
         stop_number: int,
         scan_interval: int,
         only_trams: bool,
@@ -32,6 +34,18 @@ class RozkladyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_success_utc: datetime | None = None
         self.refreshing: bool = False
         self._failing: bool = False
+        self._hub = hub
+        self._force_fetch: bool = False
+
+    @property
+    def auto_refresh(self) -> bool:
+        """Whether scheduled updates fetch from the server (set for all stops).
+
+        While it is off the update timer keeps running, but scheduled updates
+        skip the network request and only let the sensors count down from the
+        last fetched data.
+        """
+        return self._hub.auto_refresh
 
     @property
     def last_success_utc(self) -> datetime | None:
@@ -44,19 +58,26 @@ class RozkladyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         status sensor change state twice per poll and flooded the recorder.
         """
         self.refreshing = True
+        self._force_fetch = True
         self.async_update_listeners()
         try:
             await self.async_refresh()
         finally:
             self.refreshing = False
+            self._force_fetch = False
             self.async_update_listeners()
 
     async def _async_update_data(self) -> dict[str, Any]:
         # The "refreshing" flag (set only by a manual refresh) is cleared before
         # returning, so the listener update that the base class sends right
         # after this method already carries the final status.
+        force = self._force_fetch
+        self._force_fetch = False
         try:
-            return await self._fetch()
+            if self.auto_refresh or force or self.data is None:
+                return await self._fetch()
+            # Paused: keep the data as it is, without asking the server.
+            return self.data
         finally:
             self.refreshing = False
 

@@ -1,5 +1,5 @@
 DOMAIN = "rozklady_lodz"
-PLATFORMS = ["sensor", "button"]
+PLATFORMS = ["sensor", "button", "switch"]
 
 CONF_STOP_NUMBER = "stop_number"
 CONF_LINES = "lines"
@@ -11,6 +11,12 @@ CONF_ONLY_TRAMS = "only_trams"
 DEFAULT_NAME = "Rozklady Lodz"
 DEFAULT_SCAN_INTERVAL = 30  # seconds
 DEFAULT_ONLY_TRAMS = False
+
+# hass.data key of the object shared by all configured stops (see hub.py).
+HUB_KEY = "rozklady_lodz_hub"
+
+# How many upcoming departures a line sensor lists in its "timetable" attribute.
+TIMETABLE_SIZE = 10
 
 API_URL = "http://rozklady.lodz.pl/Home/GetTimetableReal"
 
