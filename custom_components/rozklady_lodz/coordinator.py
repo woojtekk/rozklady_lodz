@@ -31,17 +31,30 @@ class RozkladyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_success_data: dict[str, Any] | None = None
         self._last_success_utc: datetime | None = None
         self.refreshing: bool = False
+        self._failing: bool = False
 
     @property
     def last_success_utc(self) -> datetime | None:
         return self._last_success_utc
 
-    async def _async_update_data(self) -> dict[str, Any]:
-        # Runs for both scheduled and manual refreshes. The "refreshing" flag is
-        # cleared before returning, so the listener update that the base class
-        # sends right after this method already carries the final status.
+    async def async_manual_refresh(self) -> None:
+        """Refresh on user request and show it in the status sensor.
+
+        Scheduled polls do not set the "refreshing" flag: doing so made the
+        status sensor change state twice per poll and flooded the recorder.
+        """
         self.refreshing = True
         self.async_update_listeners()
+        try:
+            await self.async_refresh()
+        finally:
+            self.refreshing = False
+            self.async_update_listeners()
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        # The "refreshing" flag (set only by a manual refresh) is cleared before
+        # returning, so the listener update that the base class sends right
+        # after this method already carries the final status.
         try:
             return await self._fetch()
         finally:
@@ -54,8 +67,22 @@ class RozkladyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data["stale"] = False
             self._last_success_data = data
             self._last_success_utc = datetime.now(timezone.utc)
+            if self._failing:
+                self._failing = False
+                _LOGGER.info("Stop %s: fetching departures works again", self._stop)
             return data
         except Exception as err:
+            if not self._failing:
+                # Logged once per outage, not on every poll.
+                self._failing = True
+                _LOGGER.warning(
+                    "Stop %s: fetching departures failed, %s: %r",
+                    self._stop,
+                    "showing the last known data"
+                    if self._last_success_data is not None
+                    else "no earlier data to show",
+                    err,
+                )
             if self._last_success_data is not None:
                 cached = dict(self._last_success_data)
                 cached["stale"] = True

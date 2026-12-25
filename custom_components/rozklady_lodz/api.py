@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from typing import Any, Dict
 from xml.etree import ElementTree as ET
 
 from aiohttp import ClientSession, ClientTimeout
+
+from .const import MIN_REQUEST_GAP, USER_AGENT
 
 NUM_RE = re.compile(r"\d+")
 
@@ -36,19 +40,31 @@ def _hhmm_to_minutes(hhmm: str) -> int | None:
 class RozkladyAPI:
     """Async client for the rozklady.lodz.pl realtime endpoint."""
 
+    # Shared by every instance (one per configured stop), so that the stops
+    # are queried one after another instead of in a simultaneous burst.
+    _request_lock = asyncio.Lock()
+    _last_request: float = 0.0
+
     def __init__(self, session: ClientSession, base_url: str) -> None:
         self._session = session
         self._base = base_url
 
     async def fetch_xml(self, stop_number: int, timeout: float = 10.0) -> bytes:
         params = {"busStopNum": str(stop_number)}
-        headers = {"User-Agent": "HomeAssistant/rozklady_lodz (https://www.home-assistant.io/)"}
+        headers = {"User-Agent": USER_AGENT}
         timeout_cfg = ClientTimeout(total=timeout)
-        async with self._session.get(
-            self._base, params=params, headers=headers, timeout=timeout_cfg
-        ) as response:
-            response.raise_for_status()
-            return await response.read()
+        async with RozkladyAPI._request_lock:
+            wait = RozkladyAPI._last_request + MIN_REQUEST_GAP - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                async with self._session.get(
+                    self._base, params=params, headers=headers, timeout=timeout_cfg
+                ) as response:
+                    response.raise_for_status()
+                    return await response.read()
+            finally:
+                RozkladyAPI._last_request = time.monotonic()
 
     def parse(self, xml_bytes: bytes, only_trams: bool = True) -> Dict[str, Any]:
         root = ET.fromstring(xml_bytes)

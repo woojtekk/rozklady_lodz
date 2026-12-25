@@ -37,4 +37,4 @@ class RefreshButton(ButtonEntity):
         )
 
     async def async_press(self) -> None:
-        await self._coordinator.async_request_refresh()
+        await self._coordinator.async_manual_refresh()
